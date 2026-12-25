@@ -5,6 +5,7 @@ on:
     branches:
       - artemis-dev
     paths:
+      - .github/workflows/expand-artemis.yml
       - Artemis_1.0.1_Jellyfin_Fase2_Audit.zip
 
 permissions:
