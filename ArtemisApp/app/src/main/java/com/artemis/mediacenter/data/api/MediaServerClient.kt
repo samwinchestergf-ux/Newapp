@@ -218,7 +218,7 @@ class MediaServerClient(private val context: Context) {
             val normalized = normalizeServerUrl(baseUrl)
             val request = Request.Builder()
                 .url(apiUrl(normalized, "/System/Info/Public"))
-                .header("X-Emby-Authorization", authorizationHeader())
+                .header("Authorization", authorizationHeader())
                 .get()
                 .build()
             httpClient.newCall(request).execute().use { response ->
@@ -254,7 +254,7 @@ class MediaServerClient(private val context: Context) {
                     .toRequestBody("application/json; charset=utf-8".toMediaType())
                 val request = Request.Builder()
                     .url(apiUrl(normalized, "/Users/AuthenticateByName"))
-                    .header("X-Emby-Authorization", authorizationHeader())
+                    .header("Authorization", authorizationHeader())
                     .header("Accept", "application/json")
                     .post(payload)
                     .build()
