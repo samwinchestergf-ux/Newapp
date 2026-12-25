@@ -139,6 +139,70 @@ class MediaServerClient(private val context: Context) {
         }.getOrNull()
     }
 
+    /**
+     * Guarda os endereços conhecidos. O primeiro é o endereço local/principal;
+     * o segundo é opcional e pode ser um endereço externo via Tailscale.
+     */
+    fun saveServerEndpoints(primaryUrl: String, externalUrl: String? = null) {
+        val primary = normalizeServerUrl(primaryUrl)
+        val external = externalUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::normalizeServerUrl)
+        prefs.edit()
+            .putString("server_url_primary", primary)
+            .putString("server_url_external", external)
+            .apply()
+    }
+
+    fun getServerEndpoints(): List<String> {
+        val primary = prefs.getString("server_url_primary", null)
+            ?: prefs.getString("server_url", null)
+            ?: return emptyList()
+        val external = prefs.getString("server_url_external", null)
+        return listOfNotNull(primary, external?.takeIf { it.isNotBlank() })
+            .distinct()
+    }
+
+    /**
+     * Tenta autenticar no endereço principal e, se este falhar, no endereço externo.
+     * A sessão fica associada ao endereço que respondeu com sucesso.
+     */
+    suspend fun authenticateWithEndpoints(
+        primaryUrl: String,
+        externalUrl: String?,
+        username: String,
+        password: String
+    ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val endpoints = try {
+            listOfNotNull(
+                normalizeServerUrl(primaryUrl),
+                externalUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::normalizeServerUrl)
+            ).distinct()
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+
+        var lastError: Throwable? = null
+        for (endpoint in endpoints) {
+            val result = authenticate(endpoint, username, password)
+            result.fold(
+                onSuccess = { token ->
+                    saveServerEndpoints(primaryUrl, externalUrl)
+                    return@withContext Result.success(endpoint to token)
+                },
+                onFailure = { lastError = it }
+            )
+        }
+        Result.failure(
+            IllegalStateException(
+                if (endpoints.size > 1) {
+                    "Não foi possível autenticar em nenhum dos endereços local ou externo. Último erro: ${lastError?.message ?: "desconhecido"}"
+                } else {
+                    lastError?.message ?: "Não foi possível autenticar no servidor."
+                },
+                lastError
+            )
+        )
+    }
+
     /** Testa primeiro a disponibilidade HTTP(S), sem exigir credenciais. */
     suspend fun testConnection(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
         try {
@@ -359,6 +423,8 @@ class MediaServerClient(private val context: Context) {
     fun clearSession() {
         prefs.edit()
             .remove("server_url")
+            .remove("server_url_primary")
+            .remove("server_url_external")
             .remove("access_token")
             .remove("access_token_encrypted")
             .remove("username")
