@@ -42,9 +42,13 @@ class MediaServerClient(private val context: Context) {
         .build()
 
     init {
+        // Keep the Activity/Application context outside the DSL receiver.
+        // Inside createJellyfin { }, an unqualified "context" resolves to
+        // JellyfinOptions.Builder.context and can otherwise assign null to itself.
+        val androidContext = context.applicationContext
         jellyfin = createJellyfin {
+            this.context = androidContext
             clientInfo = ClientInfo(name = "Artemis Media Center", version = "1.0.0")
-            this.context = context
         }
     }
 
