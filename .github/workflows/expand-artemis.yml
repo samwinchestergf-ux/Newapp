@@ -1,0 +1,35 @@
+name: Expand Artemis source archive
+
+on:
+  push:
+    branches:
+      - artemis-dev
+    paths:
+      - Artemis_1.0.1_Jellyfin_Fase2_Audit.zip
+
+permissions:
+  contents: write
+
+jobs:
+  expand:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout artemis-dev
+        uses: actions/checkout@v4
+        with:
+          ref: artemis-dev
+      - name: Expand source archive
+        run: |
+          test -f Artemis_1.0.1_Jellyfin_Fase2_Audit.zip
+          unzip -o Artemis_1.0.1_Jellyfin_Fase2_Audit.zip -d .
+      - name: Commit expanded source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ArtemisApp/
+          if git diff --cached --quiet; then
+            echo "No expanded source changes."
+            exit 0
+          fi
+          git commit -m "Expand Artemis 1.0.1 source archive [skip ci]"
+          git push origin HEAD:artemis-dev
