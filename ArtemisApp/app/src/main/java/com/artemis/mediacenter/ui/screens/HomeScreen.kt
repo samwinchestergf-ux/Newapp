@@ -26,6 +26,7 @@ import coil.compose.AsyncImage
 import com.artemis.mediacenter.R
 import com.artemis.mediacenter.data.api.MediaServerClient
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.ImageType
 
 @Composable
 fun HomeScreen(
@@ -134,10 +135,8 @@ fun MediaCard(
     accessToken: String,
     onClick: () -> Unit = {}
 ) {
-    val imageUrl = item.imageTags?.primary?.let { tag ->
+    val imageUrl = item.imageTags?.get(ImageType.PRIMARY)?.let { tag ->
         "$serverUrl/Items/${item.id}/Images/Primary?tag=$tag&maxWidth=400&api_key=$accessToken"
-    } ?: item.backdropImageTags?.firstOrNull()?.let { tag ->
-        "$serverUrl/Items/${item.id}/Images/Backdrop?tag=$tag&maxWidth=400&api_key=$accessToken"
     }
 
     Column(modifier = Modifier.width(140.dp).clickable(onClick = onClick)) {
@@ -160,7 +159,7 @@ fun MediaCard(
             item.userData?.playedPercentage?.let { progress ->
                 if (progress > 0) {
                     LinearProgressIndicator(
-                        progress = { progress / 100f },
+                        progress = { progress.toFloat() / 100f },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
