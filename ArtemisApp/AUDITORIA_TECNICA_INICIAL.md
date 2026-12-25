@@ -22,14 +22,19 @@ O projeto contém uma base Android/Compose utilizável para continuar, mas não 
 - A interface de login expõe um botão para testar a ligação antes de autenticar.
 - A navegação oculta a barra inferior fora dos quatro destinos principais.
 
-## Riscos e problemas que devem ser tratados antes de ampliar funcionalidades
+## Intervenções já aplicadas nesta branch
 
-### P0 — Segurança da sessão
+- O token de sessão passou a ser cifrado com AES-GCM usando uma chave não exportável do Android Keystore.
+- Foi incluída migração automática do antigo valor `access_token` em texto simples para o novo campo cifrado, removendo o campo antigo após a migração bem-sucedida.
+- O identificador do dispositivo passou a ser UUID persistente por instalação, em vez de um valor fixo partilhado.
+- O Manifest passou a usar `allowBackup=false` para evitar que os dados privados da aplicação sejam incluídos nas cópias de segurança Android.
+- Estas alterações foram revistas estaticamente, mas ainda não foram compiladas nem testadas num dispositivo.
 
-1. O token de acesso é guardado em SharedPreferences normais (`access_token`). Não há cifragem explícita do token em repouso.
-2. O Manifest permite backup Android (`allowBackup=true`). Deve ser revista a política de backup/exclusão de dados sensíveis antes de distribuir builds.
-3. Os URLs de reprodução incluem o token como parâmetro `api_key`. Tokens em URLs podem acabar em logs, relatórios de falha ou histórico interno. Preferir cabeçalhos de autorização quando o servidor/leitor suportar; quando não suportar, limitar exposição e duração.
-4. O tráfego HTTP simples está permitido globalmente. É útil para servidores locais, mas não deve ser confundido com transporte cifrado. Avaliar uma política de cleartext mais restrita e exceções configuráveis por servidor.
+### P0 — Segurança ainda a validar
+
+1. Os URLs de reprodução incluem o token como parâmetro `api_key`. Tokens em URLs podem acabar em logs, relatórios de falha ou histórico interno. Deve avaliar-se a utilização de cabeçalhos de autorização quando o leitor suportar; quando não suportar, limitar a exposição.
+2. O tráfego HTTP simples continua permitido globalmente para compatibilidade com servidores locais. HTTP sem TLS não cifra credenciais; deve ser explicado na interface e restringido quando possível.
+3. A cifragem Android Keystore e a migração de sessões antigas precisam de teste em dispositivos Android API 23+ e em atualização sobre uma instalação que já tenha sessão guardada.
 
 ### P1 — Robustez e diagnóstico da API
 
@@ -38,7 +43,7 @@ O projeto contém uma base Android/Compose utilizável para continuar, mas não 
 3. A compatibilidade Emby está apenas parcialmente demonstrada: a autenticação usa endpoint comum, mas as operações subsequentes dependem do Jellyfin SDK.
 4. A URL de reprodução montada por `getPlaybackInfo` concatena caminhos relativos com a URL base. Deve usar uma resolução URI consistente para preservar subcaminhos de reverse proxy.
 5. O perfil de reprodução é construído com listas de perfis vazias e um bitrate fixo elevado; precisa de capacidades reais do dispositivo e negociação por conteúdo.
-6. O identificador de dispositivo é fixo (`artemis-android`). Deve ser persistente e único por instalação, sem depender de um valor comum a todas as instalações.
+6. O identificador de dispositivo fixo foi substituído por UUID persistente por instalação; falta validar o comportamento em reinstalação e limpeza de dados.
 
 ### P1 — Arquitetura e persistência
 
@@ -58,7 +63,7 @@ O projeto contém uma base Android/Compose utilizável para continuar, mas não 
 
 ## Plano de trabalho recomendado
 
-1. **Fundação e segurança:** armazenamento seguro do token, política de backup, transporte HTTP/HTTPS, identidade persistente do dispositivo e tratamento de erros sem os esconder.
+1. **Validar a fundação de segurança:** testar armazenamento cifrado/migração, confirmar política HTTP/HTTPS e rever exposição de tokens em URLs.
 2. **Camada de servidores:** modelo de servidor com vários endpoints, teste independente, seleção local/externa e failover observável.
 3. **Bibliotecas reais:** contratos de repositório, estados de carregamento/erro/vazio, paginação e cache.
 4. **Definições funcionais:** ligar cada categoria a preferências persistentes reais.
