@@ -19,7 +19,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> Unit) {
-    var serverUrl by remember { mutableStateOf("https://") }
+    var serverUrl by remember { mutableStateOf("http://") }
+    var externalServerUrl by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -49,6 +50,21 @@ fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> U
             },
             label = { Text("URL do Servidor") },
             placeholder = { Text("https://jellyfin.example.com") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+        )
+        Spacer(Modifier.height(10.dp))
+
+        OutlinedTextField(
+            value = externalServerUrl,
+            onValueChange = {
+                externalServerUrl = it
+                connectionMessage = null
+                errorMessage = null
+            },
+            label = { Text("Endereço externo / Tailscale (opcional)") },
+            placeholder = { Text("http://100.x.x.x:8096 ou https://...") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
@@ -97,11 +113,20 @@ fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> U
                 connectionMessage = null
                 scope.launch {
                     try {
-                        val result = client.testConnection(serverUrl)
-                        result.fold(
-                            onSuccess = { connectionMessage = "Ligação estabelecida: $it" },
-                            onFailure = { errorMessage = it.message ?: "Não foi possível contactar o servidor." }
-                        )
+                        val primaryResult = client.testConnection(serverUrl)
+                        val external = externalServerUrl.trim()
+                        if (primaryResult.isSuccess) {
+                            connectionMessage = "Endereço principal acessível: ${primaryResult.getOrNull()}"
+                        } else if (external.isNotBlank()) {
+                            val externalResult = client.testConnection(external)
+                            if (externalResult.isSuccess) {
+                                connectionMessage = "Principal indisponível; endereço externo acessível: ${externalResult.getOrNull()}"
+                            } else {
+                                errorMessage = "Falharam os dois endereços. Principal: ${primaryResult.exceptionOrNull()?.message}. Externo: ${externalResult.exceptionOrNull()?.message}"
+                            }
+                        } else {
+                            errorMessage = primaryResult.exceptionOrNull()?.message ?: "Não foi possível contactar o servidor."
+                        }
                     } finally {
                         isTesting = false
                     }
@@ -129,10 +154,17 @@ fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> U
                 errorMessage = null
                 scope.launch {
                     try {
-                        val normalizedUrl = client.normalizeServerUrl(serverUrl)
-                        val result = client.authenticate(normalizedUrl, username.trim(), password)
+                        val result = client.authenticateWithEndpoints(
+                            primaryUrl = serverUrl,
+                            externalUrl = externalServerUrl,
+                            username = username.trim(),
+                            password = password
+                        )
                         result.fold(
-                            onSuccess = { token -> onLoginSuccess(normalizedUrl, token) },
+                            onSuccess = { (connectedUrl, token) ->
+                                connectionMessage = "Ligado a ${connectedUrl}"
+                                onLoginSuccess(connectedUrl, token)
+                            },
                             onFailure = { errorMessage = it.message ?: "Não foi possível autenticar no servidor" }
                         )
                     } catch (e: Exception) {
@@ -154,7 +186,7 @@ fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> U
 
         Spacer(Modifier.height(16.dp))
         Text(
-            "Suporta Jellyfin e Emby",
+            "Suporta Jellyfin e Emby • endereço local + externo/Tailscale",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
