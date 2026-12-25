@@ -28,6 +28,10 @@ O projeto contém uma base Android/Compose utilizável para continuar, mas não 
 - Foi incluída migração automática do antigo valor `access_token` em texto simples para o novo campo cifrado, removendo o campo antigo após a migração bem-sucedida.
 - O identificador do dispositivo passou a ser UUID persistente por instalação, em vez de um valor fixo partilhado.
 - O Manifest passou a usar `allowBackup=false` para evitar que os dados privados da aplicação sejam incluídos nas cópias de segurança Android.
+- O login passou a aceitar endereço local/principal, endereço externo/Tailscale, ambos ou apenas o externo.
+- O teste de ligação verifica os endereços preenchidos e a autenticação tenta o principal primeiro, recorrendo ao externo se o primeiro falhar.
+- A sessão fica associada ao endereço que autenticou com sucesso; os endereços configurados são guardados para reutilização.
+- Foi preparada uma GitHub Action para compilar APK debug ARM64 com JDK 21 e Android SDK 36.
 - Estas alterações foram revistas estaticamente, mas ainda não foram compiladas nem testadas num dispositivo.
 
 ### P0 — Segurança ainda a validar
@@ -47,7 +51,7 @@ O projeto contém uma base Android/Compose utilizável para continuar, mas não 
 
 ### P1 — Arquitetura e persistência
 
-1. Só existe uma sessão/endereço de servidor guardado. Falta o gestor de múltiplos servidores com endereços local e externo, prioridades e failover automático.
+1. A seleção local/externa já está disponível no login, mas continua a existir uma única sessão ativa. Falta failover automático durante a utilização/reprodução, prioridade configurável, monitorização e gestor de vários servidores.
 2. O cliente mistura autenticação HTTP manual, SDK Jellyfin, persistência e construção de URLs na mesma classe. Recomenda-se separar repositório, transporte, sessão e modelos.
 3. As ações de favorito e visto não comunicam sucesso/falha à interface.
 4. A sessão não tem fluxo de renovação/recuperação de token documentado.
@@ -74,3 +78,9 @@ O projeto contém uma base Android/Compose utilizável para continuar, mas não 
 ## Limites desta auditoria
 
 Esta é uma auditoria estática, não uma certificação de compilação ou funcionamento. Não foi executado Gradle, não foi produzido APK e não houve acesso ao servidor Jellyfin/Emby do utilizador. Os pontos acima devem ser confirmados com testes depois das correções.
+
+
+## Atualização — versão 1.0.2
+Foi acrescentado no ecrã de entrada o campo de endereço externo/Tailscale e a possibilidade de usar apenas esse endereço. O teste verifica os endereços configurados; a autenticação tenta primeiro o endereço principal e depois o externo. Isto é fallback no início de sessão, não failover automático durante a reprodução.
+
+Foi adicionada a workflow `.github/workflows/build-artemis-debug.yml` para gerar o APK debug ARM64 em GitHub Actions. A execução ainda precisa de ser iniciada manualmente na página Actions se o push feito pela integração não disparar workflows. Até existir um resultado verde e um artefacto, não considerar a compilação validada.
