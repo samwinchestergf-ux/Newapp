@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> Unit) {
-    var serverUrl by remember { mutableStateOf("http://") }
+    var serverUrl by remember { mutableStateOf("") }
     var externalServerUrl by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -48,7 +48,7 @@ fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> U
                 connectionMessage = null
                 errorMessage = null
             },
-            label = { Text("URL do Servidor") },
+            label = { Text("Endereço local / principal (opcional)") },
             placeholder = { Text("https://jellyfin.example.com") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -113,19 +113,23 @@ fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> U
                 connectionMessage = null
                 scope.launch {
                     try {
-                        val primaryResult = client.testConnection(serverUrl)
+                        val primary = serverUrl.trim()
                         val external = externalServerUrl.trim()
-                        if (primaryResult.isSuccess) {
-                            connectionMessage = "Endereço principal acessível: ${primaryResult.getOrNull()}"
-                        } else if (external.isNotBlank()) {
-                            val externalResult = client.testConnection(external)
-                            if (externalResult.isSuccess) {
-                                connectionMessage = "Principal indisponível; endereço externo acessível: ${externalResult.getOrNull()}"
-                            } else {
-                                errorMessage = "Falharam os dois endereços. Principal: ${primaryResult.exceptionOrNull()?.message}. Externo: ${externalResult.exceptionOrNull()?.message}"
-                            }
-                        } else {
-                            errorMessage = primaryResult.exceptionOrNull()?.message ?: "Não foi possível contactar o servidor."
+                        val primaryResult = if (primary.isNotBlank()) client.testConnection(primary) else null
+                        val externalResult = if (external.isNotBlank()) client.testConnection(external) else null
+                        when {
+                            primaryResult?.isSuccess == true ->
+                                connectionMessage = "Endereço principal acessível: ${primaryResult.getOrNull()}"
+                            externalResult?.isSuccess == true ->
+                                connectionMessage = if (primaryResult == null) {
+                                    "Endereço externo acessível: ${externalResult.getOrNull()}"
+                                } else {
+                                    "Principal indisponível; endereço externo acessível: ${externalResult.getOrNull()}"
+                                }
+                            else -> errorMessage = listOfNotNull(
+                                primaryResult?.exceptionOrNull()?.message,
+                                externalResult?.exceptionOrNull()?.message
+                            ).joinToString(" | ").ifBlank { "Indica pelo menos um endereço de servidor." }
                         }
                     } finally {
                         isTesting = false
@@ -146,8 +150,8 @@ fun LoginScreen(client: MediaServerClient, onLoginSuccess: (String, String) -> U
 
         Button(
             onClick = {
-                if (serverUrl.isBlank() || username.isBlank()) {
-                    errorMessage = "Preenche o servidor e o utilizador"
+                if ((serverUrl.isBlank() && externalServerUrl.isBlank()) || username.isBlank()) {
+                    errorMessage = "Preenche pelo menos um endereço de servidor e o utilizador"
                     return@Button
                 }
                 isLoading = true
