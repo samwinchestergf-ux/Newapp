@@ -3,7 +3,7 @@
 Projeto Android em Kotlin e Jetpack Compose.
 
 ## Configuração desta versão
-- Versão: 1.0.2 (versionCode 3)
+- Versão: 1.0.4 (versionCode 5)
 - Android compileSdk/targetSdk: 36
 - minSdk: 23
 - ABI: arm64-v8a
@@ -47,3 +47,12 @@ de testes reais; a camada de operações continua a usar o SDK Jellyfin.
 Os tokens são guardados cifrados com AES-GCM e uma chave Android Keystore. A migração
 de tokens antigos ocorre na primeira leitura da sessão. O identificador do dispositivo
 é único por instalação. O backup Android está desativado para os dados privados da app.
+
+
+## Correção de autenticação Jellyfin — versão 1.0.4
+O pedido de autenticação passou a enviar os metadados do cliente no cabeçalho
+`Authorization: MediaBrowser ...`, em vez do cabeçalho legado
+`X-Emby-Authorization`. A alteração responde ao erro do servidor
+`ArgumentNullException: request.App`, observado quando o Jellyfin não reconhece
+os metadados de cliente enviados pelo formato legado. A alteração foi aplicada
+na branch `artemis-dev`; ainda necessita de compilação e teste real no servidor.
