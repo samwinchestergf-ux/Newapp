@@ -144,7 +144,7 @@ class MediaServerClient(private val context: Context) {
      * o segundo é opcional e pode ser um endereço externo via Tailscale.
      */
     fun saveServerEndpoints(primaryUrl: String, externalUrl: String? = null) {
-        val primary = normalizeServerUrl(primaryUrl)
+        val primary = primaryUrl.trim().takeIf { it.isNotBlank() }?.let(::normalizeServerUrl)
         val external = externalUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::normalizeServerUrl)
         prefs.edit()
             .putString("server_url_primary", primary)
@@ -155,9 +155,8 @@ class MediaServerClient(private val context: Context) {
     fun getServerEndpoints(): List<String> {
         val primary = prefs.getString("server_url_primary", null)
             ?: prefs.getString("server_url", null)
-            ?: return emptyList()
         val external = prefs.getString("server_url_external", null)
-        return listOfNotNull(primary, external?.takeIf { it.isNotBlank() })
+        return listOfNotNull(primary?.takeIf { it.isNotBlank() }, external?.takeIf { it.isNotBlank() })
             .distinct()
     }
 
@@ -173,9 +172,11 @@ class MediaServerClient(private val context: Context) {
     ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
         val endpoints = try {
             listOfNotNull(
-                normalizeServerUrl(primaryUrl),
+                primaryUrl.trim().takeIf { it.isNotBlank() }?.let(::normalizeServerUrl),
                 externalUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::normalizeServerUrl)
-            ).distinct()
+            ).distinct().also {
+                require(it.isNotEmpty()) { "Indica pelo menos um endereço de servidor." }
+            }
         } catch (e: Exception) {
             return@withContext Result.failure(e)
         }
