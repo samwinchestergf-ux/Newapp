@@ -262,15 +262,24 @@ class MediaServerClient(private val context: Context) {
                 httpClient.newCall(request).execute().use { response ->
                     val responseText = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
+                        // Jellyfin versions may return either legacy Message or
+                        // RFC 7807 ProblemDetails (title/detail). Preserve the
+                        // server explanation so HTTP 400 can be diagnosed.
                         val serverMessage = runCatching {
-                            JSONObject(responseText).optString("Message")
-                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                            val error = JSONObject(responseText)
+                            sequenceOf("detail", "Message", "message", "title")
+                                .map { key -> error.optString(key).trim() }
+                                .firstOrNull { it.isNotBlank() && it != "null" }
+                        }.getOrNull()
                         val message = when (response.code) {
-                            401, 403 -> "Utilizador ou palavra-passe incorretos, ou conta sem permissão."
-                            404 -> "Endpoint de autenticação não encontrado. Confirma se o servidor é Jellyfin/Emby e o caminho configurado."
-                            else -> serverMessage ?: "O servidor respondeu HTTP ${response.code}."
+                            401, 403 -> serverMessage
+                                ?: "Utilizador ou palavra-passe incorretos, ou conta sem permissão."
+                            404 -> serverMessage
+                                ?: "Endpoint de autenticação não encontrado. Confirma o endereço e o caminho configurado."
+                            else -> serverMessage
+                                ?: "O servidor respondeu HTTP ${response.code}. Resposta: ${responseText.take(400)}"
                         }
-                        return@withContext Result.failure(IllegalStateException(message))
+                        return@withContext Result.failure(IllegalStateException("HTTP ${response.code}: $message"))
                     }
                     val json = JSONObject(responseText)
                     val token = json.optString("AccessToken").takeIf { it.isNotBlank() }
