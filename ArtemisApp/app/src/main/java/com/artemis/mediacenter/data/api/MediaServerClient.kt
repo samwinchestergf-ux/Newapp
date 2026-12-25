@@ -25,10 +25,10 @@ import org.jellyfin.sdk.createJellyfin
 import org.jellyfin.sdk.model.ClientInfo
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
-import org.jellyfin.sdk.api.client.extensions.libraryApi
-import org.jellyfin.sdk.api.client.extensions.mediaInfoApi
-import org.jellyfin.sdk.api.client.extensions.userDataApi
-import org.jellyfin.sdk.api.client.extensions.userViewApi
+import org.jellyfin.sdk.api.client.extensions.itemsApi
+import org.jellyfin.sdk.api.client.extensions.userLibraryApi
+import org.jellyfin.sdk.api.client.extensions.userViewsApi
+import org.jellyfin.sdk.api.client.extensions.playStateApi
 
 class MediaServerClient(private val context: Context) {
     private var jellyfin: Jellyfin? = null
@@ -291,7 +291,7 @@ class MediaServerClient(private val context: Context) {
     suspend fun getResumeItems(baseUrl: String, token: String): List<BaseItemDto> {
         return try {
             val api = createApi(baseUrl, token)
-            val result = api.libraryApi.getResumeItems()
+            val result = api.itemsApi.getResumeItems()
             result.content.items ?: emptyList()
         } catch (_: Exception) {
             emptyList()
@@ -301,7 +301,7 @@ class MediaServerClient(private val context: Context) {
     suspend fun getLatestItems(baseUrl: String, token: String, limit: Int = 20): List<BaseItemDto> {
         return try {
             val api = createApi(baseUrl, token)
-            val result = api.libraryApi.getLatestMedia(limit = limit)
+            val result = api.userLibraryApi.getLatestMedia(limit = limit)
             result.content ?: emptyList()
         } catch (_: Exception) {
             emptyList()
@@ -311,7 +311,7 @@ class MediaServerClient(private val context: Context) {
     suspend fun getItemsByType(baseUrl: String, token: String, type: BaseItemKind, limit: Int = 50): List<BaseItemDto> {
         return try {
             val api = createApi(baseUrl, token)
-            val result = api.libraryApi.getItems(includeItemTypes = listOf(type), limit = limit, recursive = true)
+            val result = api.itemsApi.getItems(includeItemTypes = listOf(type), limit = limit, recursive = true)
             result.content.items ?: emptyList()
         } catch (_: Exception) {
             emptyList()
@@ -366,7 +366,7 @@ class MediaServerClient(private val context: Context) {
     suspend fun getLibraries(baseUrl: String, token: String): List<BaseItemDto> {
         return try {
             val api = createApi(baseUrl, token)
-            val result = api.userViewApi.getUserViews()
+            val result = api.userViewsApi.getUserViews()
             result.content.items ?: emptyList()
         } catch (_: Exception) { emptyList() }
     }
@@ -374,7 +374,7 @@ class MediaServerClient(private val context: Context) {
     suspend fun getLibraryItems(baseUrl: String, token: String, libraryId: java.util.UUID, limit: Int = 100): List<BaseItemDto> {
         return try {
             val api = createApi(baseUrl, token)
-            val result = api.libraryApi.getItems(parentId = libraryId, recursive = true, limit = limit)
+            val result = api.itemsApi.getItems(parentId = libraryId, recursive = true, limit = limit)
             result.content.items ?: emptyList()
         } catch (_: Exception) { emptyList() }
     }
@@ -382,7 +382,7 @@ class MediaServerClient(private val context: Context) {
     suspend fun search(baseUrl: String, token: String, query: String): List<BaseItemDto> {
         return try {
             val api = createApi(baseUrl, token)
-            val result = api.libraryApi.getItems(searchTerm = query, recursive = true, limit = 50)
+            val result = api.itemsApi.getItems(searchTerm = query, recursive = true, limit = 50)
             result.content.items ?: emptyList()
         } catch (_: Exception) { emptyList() }
     }
@@ -390,16 +390,16 @@ class MediaServerClient(private val context: Context) {
     suspend fun toggleFavorite(baseUrl: String, token: String, itemId: String, isFavorite: Boolean) {
         try {
             val api = createApi(baseUrl, token)
-            if (isFavorite) api.userDataApi.unmarkFavoriteItem(UUID.fromString(itemId))
-            else api.userLibraryApi.markFavoriteItem(itemId)
+            if (isFavorite) api.userLibraryApi.unmarkFavoriteItem(UUID.fromString(itemId))
+            else api.userLibraryApi.markFavoriteItem(UUID.fromString(itemId))
         } catch (_: Exception) {}
     }
 
     suspend fun markPlayed(baseUrl: String, token: String, itemId: String, played: Boolean) {
         try {
             val api = createApi(baseUrl, token)
-            if (played) api.userLibraryApi.markUnplayedItem(itemId)
-            else api.userLibraryApi.markPlayedItem(itemId)
+            if (played) api.playStateApi.markUnplayedItem(UUID.fromString(itemId))
+            else api.playStateApi.markPlayedItem(UUID.fromString(itemId))
         } catch (_: Exception) {}
     }
 
