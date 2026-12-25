@@ -84,3 +84,27 @@ Esta é uma auditoria estática, não uma certificação de compilação ou func
 Foi acrescentado no ecrã de entrada o campo de endereço externo/Tailscale e a possibilidade de usar apenas esse endereço. O teste verifica os endereços configurados; a autenticação tenta primeiro o endereço principal e depois o externo. Isto é fallback no início de sessão, não failover automático durante a reprodução.
 
 Foi adicionada a workflow `.github/workflows/build-artemis-debug.yml` para gerar o APK debug ARM64 em GitHub Actions. A execução ainda precisa de ser iniciada manualmente na página Actions se o push feito pela integração não disparar workflows. Até existir um resultado verde e um artefacto, não considerar a compilação validada.
+
+
+## Diagnóstico e correção de autenticação Jellyfin — 25-12-2026
+
+O log do servidor, após uma tentativa de login do Artemis, mostrou:
+`ArgumentNullException: Value cannot be null. (Parameter 'request.App')`
+em `SessionManager.AuthenticateNewSessionInternal`, durante
+`POST /Users/AuthenticateByName`.
+
+A causa compatível com este sintoma é o uso do cabeçalho legado
+`X-Emby-Authorization`. Em versões recentes do Jellyfin, o cabeçalho de
+autorização esperado é `Authorization: MediaBrowser ...`; quando o cabeçalho
+legado não é processado, os metadados do cliente (incluindo App/Client) não
+chegam ao controlador e a criação da sessão falha.
+
+Correção aplicada na branch `artemis-dev`:
+- O teste de ligação e o pedido de autenticação passaram a enviar
+  `Authorization` em vez de `X-Emby-Authorization`.
+- Versão incrementada para 1.0.4 (versionCode 5).
+- README atualizado.
+
+Estado: correção baseada no stack trace observado e no comportamento documentado
+do Jellyfin; ainda não compilada nem validada com nova tentativa de login no
+servidor do utilizador. A Build #17 continua a ser a versão anterior (1.0.3).
