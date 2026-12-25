@@ -10,7 +10,16 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URI
+import java.security.KeyStore
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.createJellyfin
 import org.jellyfin.sdk.model.ClientInfo
@@ -20,6 +29,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 class MediaServerClient(private val context: Context) {
     private var jellyfin: Jellyfin? = null
     private val prefs: SharedPreferences = context.getSharedPreferences("artemis_prefs", Context.MODE_PRIVATE)
+    private val tokenKeyAlias = "artemis_session_token_v1"
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -63,8 +73,71 @@ class MediaServerClient(private val context: Context) {
     private fun apiUrl(baseUrl: String, path: String): String =
         normalizeServerUrl(baseUrl) + "/" + path.trimStart('/')
 
+    private fun getOrCreateDeviceId(): String {
+        val existing = prefs.getString("device_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString()
+        prefs.edit().putString("device_id", created).apply()
+        return created
+    }
+
     private fun authorizationHeader(): String =
-        "MediaBrowser Client=\"Artemis\", Device=\"Android\", DeviceId=\"artemis-android\", Version=\"1.0.0\""
+        "MediaBrowser Client=\"Artemis\", Device=\"Android\", DeviceId=\"${getOrCreateDeviceId()}\", Version=\"1.0.1\""
+
+    /** Cifra o token com AES-GCM e uma chave não exportável do Android Keystore. */
+    private fun getOrCreateTokenKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = keyStore.getKey(tokenKeyAlias, null) as? SecretKey
+        if (existing != null) return existing
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                tokenKeyAlias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun encryptAccessToken(token: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateTokenKey())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        return "v1:" + Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decryptAccessToken(stored: String): String {
+        require(stored.startsWith("v1:")) { "Formato de token cifrado desconhecido." }
+        val combined = Base64.decode(stored.removePrefix("v1:"), Base64.NO_WRAP)
+        require(combined.size > 12) { "Dados de sessão incompletos." }
+        val iv = combined.copyOfRange(0, 12)
+        val encrypted = combined.copyOfRange(12, combined.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateTokenKey(), GCMParameterSpec(128, iv))
+        return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
+    }
+
+    private fun readAccessToken(): String? {
+        val encrypted = prefs.getString("access_token_encrypted", null)
+        if (!encrypted.isNullOrBlank()) {
+            return runCatching { decryptAccessToken(encrypted) }.getOrNull()
+        }
+
+        // Migração de sessões antigas: cifra o token legado e remove o valor em texto simples.
+        val legacy = prefs.getString("access_token", null) ?: return null
+        return runCatching {
+            prefs.edit()
+                .putString("access_token_encrypted", encryptAccessToken(legacy))
+                .remove("access_token")
+                .apply()
+            legacy
+        }.getOrNull()
+    }
 
     /** Testa primeiro a disponibilidade HTTP(S), sem exigir credenciais. */
     suspend fun testConnection(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
@@ -177,16 +250,18 @@ class MediaServerClient(private val context: Context) {
     }
 
     fun saveSession(baseUrl: String, token: String, username: String) {
+        val protectedToken = encryptAccessToken(token)
         prefs.edit()
             .putString("server_url", baseUrl)
-            .putString("access_token", token)
+            .putString("access_token_encrypted", protectedToken)
+            .remove("access_token")
             .putString("username", username)
             .apply()
     }
 
     fun getSavedSession(): Triple<String, String, String>? {
         val url = prefs.getString("server_url", null) ?: return null
-        val token = prefs.getString("access_token", null) ?: return null
+        val token = readAccessToken() ?: return null
         val user = prefs.getString("username", null) ?: return null
         return Triple(url, token, user)
     }
@@ -285,6 +360,7 @@ class MediaServerClient(private val context: Context) {
         prefs.edit()
             .remove("server_url")
             .remove("access_token")
+            .remove("access_token_encrypted")
             .remove("username")
             .apply()
     }
