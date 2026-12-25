@@ -3,7 +3,7 @@
 Projeto Android em Kotlin e Jetpack Compose.
 
 ## Configuração desta versão
-- Versão: 1.0.1 (versionCode 2)
+- Versão: 1.0.2 (versionCode 3)
 - Android compileSdk/targetSdk: 36
 - minSdk: 23
 - ABI: arm64-v8a
@@ -30,3 +30,20 @@ próximos passos.
 ## Compilação
 Abrir a pasta `ArtemisApp` no Android Studio com JDK 21 e SDK Android 36 instalado.
 A compilação não foi executada durante esta revisão.
+
+
+## Endereços de servidor — versão 1.0.2
+O ecrã de entrada permite agora configurar um endereço principal/local e um endereço
+externo opcional (por exemplo, um endereço Tailscale). O teste verifica o principal e,
+se este falhar, tenta o externo. A autenticação segue a mesma ordem e guarda a sessão
+no endereço que respondeu. Os endereços ficam guardados para reutilização.
+
+Nota: esta versão implementa fallback durante o teste e autenticação inicial. A mudança
+automática de endereço durante uma reprodução ou sessão já aberta ainda não está
+implementada. A compatibilidade das operações de biblioteca com Emby também necessita
+de testes reais; a camada de operações continua a usar o SDK Jellyfin.
+
+## Segurança de sessão
+Os tokens são guardados cifrados com AES-GCM e uma chave Android Keystore. A migração
+de tokens antigos ocorre na primeira leitura da sessão. O identificador do dispositivo
+é único por instalação. O backup Android está desativado para os dados privados da app.
