@@ -1,0 +1,294 @@
+package com.artemis.mediacenter.data.api
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import org.jellyfin.sdk.Jellyfin
+import org.jellyfin.sdk.createJellyfin
+import org.jellyfin.sdk.model.ClientInfo
+import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
+
+class MediaServerClient(private val context: Context) {
+    private var jellyfin: Jellyfin? = null
+    private val prefs: SharedPreferences = context.getSharedPreferences("artemis_prefs", Context.MODE_PRIVATE)
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    init {
+        jellyfin = createJellyfin {
+            clientInfo = ClientInfo(name = "Artemis Media Center", version = "1.0.0")
+            this.context = context
+        }
+    }
+
+    fun createApi(baseUrl: String, accessToken: String? = null) =
+        jellyfin?.createApi(baseUrl = normalizeServerUrl(baseUrl), accessToken = accessToken)
+            ?: throw IllegalStateException("Client not initialized")
+
+    /**
+     * Normaliza URLs introduzidas pelo utilizador, mantendo caminhos de reverse proxy
+     * (por exemplo https://media.exemplo.pt/jellyfin).
+     */
+    fun normalizeServerUrl(rawUrl: String): String {
+        var value = rawUrl.trim()
+        require(value.isNotBlank()) { "Indica o endereço do servidor." }
+        if (!value.startsWith("http://", ignoreCase = true) &&
+            !value.startsWith("https://", ignoreCase = true)
+        ) value = "http://$value"
+
+        val uri = URI(value)
+        require(uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) {
+            "O endereço tem de começar por http:// ou https://."
+        }
+        require(!uri.host.isNullOrBlank()) { "O endereço do servidor não é válido." }
+        require(uri.rawQuery == null && uri.rawFragment == null) {
+            "O endereço não deve incluir parâmetros nem fragmentos."
+        }
+        return value.trimEnd('/')
+    }
+
+    private fun apiUrl(baseUrl: String, path: String): String =
+        normalizeServerUrl(baseUrl) + "/" + path.trimStart('/')
+
+    private fun authorizationHeader(): String =
+        "MediaBrowser Client=\"Artemis\", Device=\"Android\", DeviceId=\"artemis-android\", Version=\"1.0.0\""
+
+    /** Testa primeiro a disponibilidade HTTP(S), sem exigir credenciais. */
+    suspend fun testConnection(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val normalized = normalizeServerUrl(baseUrl)
+            val request = Request.Builder()
+                .url(apiUrl(normalized, "/System/Info/Public"))
+                .header("X-Emby-Authorization", authorizationHeader())
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("O servidor respondeu HTTP ${response.code}. Verifica o endereço e a porta.")
+                    )
+                }
+                val body = response.body?.string().orEmpty()
+                val serverName = runCatching { JSONObject(body).optString("ServerName") }.getOrNull()
+                Result.success(serverName?.takeIf { it.isNotBlank() } ?: "Servidor acessível")
+            }
+        } catch (e: Exception) {
+            val detail = when (e) {
+                is java.net.UnknownHostException -> "Não foi possível resolver o endereço. Confirma o IP, domínio ou ligação Tailscale."
+                is java.net.ConnectException -> "Não foi possível estabelecer ligação. Confirma se o servidor está ligado e se a porta está correta."
+                is java.net.SocketTimeoutException -> "O servidor demorou demasiado tempo a responder."
+                is javax.net.ssl.SSLException -> "Falha TLS/SSL. Confirma o certificado e se estás a usar http:// ou https:// corretamente."
+                else -> e.message ?: "Erro de ligação desconhecido."
+            }
+            Result.failure(IllegalStateException(detail, e))
+        }
+    }
+
+    suspend fun authenticate(baseUrl: String, username: String, password: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val normalized = normalizeServerUrl(baseUrl)
+                val payload = JSONObject()
+                    .put("Username", username.trim())
+                    .put("Pw", password)
+                    .toString()
+                    .toRequestBody("application/json; charset=utf-8".toMediaType())
+                val request = Request.Builder()
+                    .url(apiUrl(normalized, "/Users/AuthenticateByName"))
+                    .header("X-Emby-Authorization", authorizationHeader())
+                    .header("Accept", "application/json")
+                    .post(payload)
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    val responseText = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val serverMessage = runCatching {
+                            JSONObject(responseText).optString("Message")
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                        val message = when (response.code) {
+                            401, 403 -> "Utilizador ou palavra-passe incorretos, ou conta sem permissão."
+                            404 -> "Endpoint de autenticação não encontrado. Confirma se o servidor é Jellyfin/Emby e o caminho configurado."
+                            else -> serverMessage ?: "O servidor respondeu HTTP ${response.code}."
+                        }
+                        return@withContext Result.failure(IllegalStateException(message))
+                    }
+                    val json = JSONObject(responseText)
+                    val token = json.optString("AccessToken").takeIf { it.isNotBlank() }
+                        ?: return@withContext Result.failure(IllegalStateException("O servidor não devolveu um token de acesso."))
+                    val displayName = json.optJSONObject("User")?.optString("Name")
+                        ?.takeIf { it.isNotBlank() } ?: username.trim()
+                    saveSession(normalized, token, displayName)
+                    Result.success(token)
+                }
+            } catch (e: Exception) {
+                val message = when (e) {
+                    is java.net.UnknownHostException -> "Servidor não encontrado. Confirma o endereço/IP e a ligação Tailscale."
+                    is java.net.ConnectException -> "Ligação recusada. Confirma se o serviço está ativo e a porta (normalmente 8096 para HTTP ou 8920 para HTTPS)."
+                    is java.net.SocketTimeoutException -> "Tempo de ligação esgotado. O servidor não respondeu."
+                    is javax.net.ssl.SSLException -> "Erro de certificado TLS/SSL. Confirma o certificado ou testa o endereço HTTPS correto."
+                    else -> e.message ?: "Não foi possível autenticar no servidor."
+                }
+                Result.failure(IllegalStateException(message, e))
+            }
+        }
+
+    suspend fun getResumeItems(baseUrl: String, token: String): List<BaseItemDto> {
+        return try {
+            val api = createApi(baseUrl, token)
+            val result = api.itemsApi.getResumeItems()
+            result.content.items ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun getLatestItems(baseUrl: String, token: String, limit: Int = 20): List<BaseItemDto> {
+        return try {
+            val api = createApi(baseUrl, token)
+            val result = api.itemsApi.getLatestMedia(limit = limit)
+            result.content ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun getItemsByType(baseUrl: String, token: String, type: BaseItemKind, limit: Int = 50): List<BaseItemDto> {
+        return try {
+            val api = createApi(baseUrl, token)
+            val result = api.itemsApi.getItems(includeItemTypes = listOf(type), limit = limit, recursive = true)
+            result.content.items ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveSession(baseUrl: String, token: String, username: String) {
+        prefs.edit()
+            .putString("server_url", baseUrl)
+            .putString("access_token", token)
+            .putString("username", username)
+            .apply()
+    }
+
+    fun getSavedSession(): Triple<String, String, String>? {
+        val url = prefs.getString("server_url", null) ?: return null
+        val token = prefs.getString("access_token", null) ?: return null
+        val user = prefs.getString("username", null) ?: return null
+        return Triple(url, token, user)
+    }
+
+    suspend fun getPlaybackInfo(baseUrl: String, token: String, itemId: String, userId: String? = null): PlaybackInfo? {
+        return try {
+            val api = createApi(baseUrl, token)
+            val result = api.mediaInfoApi.getPostedPlaybackInfo(
+                itemId = itemId,
+                data = org.jellyfin.sdk.model.api.PlaybackInfoDto(
+                    userId = userId,
+                    maxStreamingBitrate = 140000000,
+                    startTimeTicks = 0,
+                    deviceProfile = org.jellyfin.sdk.model.api.DeviceProfile(
+                        maxStreamingBitrate = 140000000,
+                        maxStaticBitrate = 140000000,
+                        musicStreamingTranscodingBitrate = 384000,
+                        directPlayProfiles = emptyList(),
+                        transcodingProfiles = emptyList(),
+                        containerProfiles = emptyList(),
+                        codecProfiles = emptyList(),
+                        subtitleProfiles = emptyList()
+                    )
+                )
+            )
+            val source = result.content.mediaSources?.firstOrNull()
+            PlaybackInfo(
+                streamUrl = source?.transcodingUrl?.let { "$baseUrl$it" } 
+                    ?: source?.path?.let { if (it.startsWith("http")) it else null },
+                mediaSourceId = source?.id,
+                container = source?.container,
+                directStreamUrl = source?.directStreamUrl?.let { if (it.startsWith("http")) it else "$baseUrl$it" }
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun buildStreamUrl(baseUrl: String, token: String, itemId: String, mediaSourceId: String? = null): String {
+        val source = mediaSourceId ?: itemId
+        return "${normalizeServerUrl(baseUrl)}/Videos/$itemId/stream.mp4?static=true&api_key=$token&MediaSourceId=$source"
+    }
+
+    fun buildDirectStreamUrl(baseUrl: String, token: String, itemId: String): String {
+        return "${normalizeServerUrl(baseUrl)}/Videos/$itemId/stream?static=true&api_key=$token"
+    }
+
+    data class PlaybackInfo(
+        val streamUrl: String?,
+        val mediaSourceId: String?,
+        val container: String?,
+        val directStreamUrl: String?
+    )
+
+    suspend fun getLibraries(baseUrl: String, token: String): List<BaseItemDto> {
+        return try {
+            val api = createApi(baseUrl, token)
+            val result = api.userViewsApi.getUserViews()
+            result.content.items ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    suspend fun getLibraryItems(baseUrl: String, token: String, libraryId: java.util.UUID, limit: Int = 100): List<BaseItemDto> {
+        return try {
+            val api = createApi(baseUrl, token)
+            val result = api.itemsApi.getItems(parentId = libraryId, recursive = true, limit = limit)
+            result.content.items ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    suspend fun search(baseUrl: String, token: String, query: String): List<BaseItemDto> {
+        return try {
+            val api = createApi(baseUrl, token)
+            val result = api.itemsApi.getItems(searchTerm = query, recursive = true, limit = 50)
+            result.content.items ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    suspend fun toggleFavorite(baseUrl: String, token: String, itemId: String, isFavorite: Boolean) {
+        try {
+            val api = createApi(baseUrl, token)
+            if (isFavorite) api.userLibraryApi.unmarkFavoriteItem(itemId)
+            else api.userLibraryApi.markFavoriteItem(itemId)
+        } catch (_: Exception) {}
+    }
+
+    suspend fun markPlayed(baseUrl: String, token: String, itemId: String, played: Boolean) {
+        try {
+            val api = createApi(baseUrl, token)
+            if (played) api.userLibraryApi.markUnplayedItem(itemId)
+            else api.userLibraryApi.markPlayedItem(itemId)
+        } catch (_: Exception) {}
+    }
+
+    fun clearSession() {
+        prefs.edit()
+            .remove("server_url")
+            .remove("access_token")
+            .remove("username")
+            .apply()
+    }
+
+    fun getAccentColor(): Long = prefs.getLong("accent_color", 0xFF7C4DFF)
+    fun setAccentColor(color: Long) { prefs.edit().putLong("accent_color", color).apply() }
+}

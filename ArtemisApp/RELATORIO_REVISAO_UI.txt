@@ -1,0 +1,119 @@
+ARTEMIS — REVISÃO TÉCNICA, CORREÇÃO DE LIGAÇÃO E AUDITORIA DA FASE 2
+=====================================================================
+
+Versão de origem: ArtemisApp_UI_Connected.zip
+Versão de código preparada: 1.0.1 (versionCode 2)
+Data da revisão: 25-12-2026
+
+1. ALTERAÇÕES REALIZADAS
+
+LIGAÇÃO JELLYFIN / EMBY
+----------------------
+[FEITO] Substituída a autenticação baseada exclusivamente no método do SDK por pedido
+        HTTP compatível com o endpoint comum /Users/AuthenticateByName usado por Jellyfin
+        e Emby.
+[FEITO] Adicionado cabeçalho X-Emby-Authorization com identificação Artemis.
+[FEITO] Normalização do endereço: aceita http:// ou https://, remove barras finais e
+        preserva caminhos de reverse proxy (por exemplo /jellyfin).
+[FEITO] Adicionada verificação independente de ligação através de /System/Info/Public.
+[FEITO] Adicionados tempos limite de ligação/leitura/escrita e execução em Dispatchers.IO.
+[FEITO] Mensagens de erro mais úteis para DNS, ligação recusada, timeout, TLS, HTTP 401/403
+        e endpoint 404.
+[FEITO] O ecrã de entrada passa a ter o controlo «Testar ligação» antes de autenticar.
+[FEITO] URLs usadas pelo SDK e pelo leitor passam pela mesma normalização.
+[FEITO] Ativado tráfego HTTP em Android para permitir servidores locais e endereços Tailscale
+        que não tenham HTTPS configurado.
+
+NOTA DE SEGURANÇA:
+O HTTP simples não cifra credenciais na rede local. Sempre que possível, usar HTTPS.
+Quando se usa HTTP através de Tailscale, a ligação entre dispositivos é protegida pelo túnel
+Tailscale; confirmar que ambos os dispositivos estão ligados à rede privada correta.
+
+NAVEGAÇÃO E BASE DO PROJETO
+---------------------------
+[FEITO] Barra inferior apresentada apenas nos separadores principais (Home, Media, TV e Mais),
+        deixando de ocupar espaço nos ecrãs de detalhe e leitor.
+[FEITO] Barra inferior aproximada ao estilo aprovado: fundo carvão translúcido, contorno
+        lavanda fino, sombra suave e indicador ativo discreto.
+[FEITO] Configuração de compilação ajustada para Android SDK 36, minSdk 23 e targetSdk 36.
+[FEITO] ABI limitada a arm64-v8a.
+[FEITO] Gradle Wrapper atualizado para 8.11.1 e Android Gradle Plugin para 8.10.1.
+[FEITO] Mantidas as otimizações de memória existentes: heap 1024 MB, metaspace 384 MB,
+        code cache 128 MB, um worker, paralelismo/cache desativados e Kotlin in-process.
+[FEITO] JDK 21 continua adequado ao conjunto Gradle/AGP configurado; o target de bytecode
+        Kotlin/Java permanece 17 para compatibilidade Android.
+
+2. AUDITORIA DA FASE 2 — ESTADO REAL DO ZIP
+
+ÁREAS COM ALGUMA IMPLEMENTAÇÃO
+------------------------------
+- Home: carrega «Continuar a ver» e «Adicionados recentemente» através do cliente Jellyfin.
+- Media: obtém bibliotecas e tenta carregar os elementos de cada biblioteca.
+- Pesquisa: pesquisa remota com debounce e abre detalhes.
+- Detalhes: apresenta informação do item e contém ações de favorito/visto ligadas à API.
+- Tema: cor de destaque é guardada em SharedPreferences e aplicada ao tema.
+- Navegação: ecrãs principais e rotas para alguns leitores estão declarados.
+- Login: autenticação e persistência de sessão estão implementadas.
+
+PARCIAL / PRECISA DE TRABALHO
+-----------------------------
+- Gestão de servidores: existe apenas um endereço/sessão guardado. Não há gestor completo
+  de vários servidores com endereço local e externo, prioridade, teste individual e
+  alternância automática local/Tailscale.
+- Emby: a autenticação usa endpoint compatível, mas as operações de biblioteca, favoritos,
+  estado visto e reprodução ainda dependem do Jellyfin SDK. Compatibilidade funcional
+  completa com Emby não está demonstrada.
+- Definições: existem categorias desenhadas, mas não abrem páginas funcionais. Apenas cor
+  de destaque e terminar sessão têm ação real.
+- Bibliotecas: faltam filtros, ordenação, paginação, cache de imagens e sincronização robusta.
+- Leitor de vídeo: usa Media3/ExoPlayer, mas ainda não cumpre o OSD completo aprovado nem
+  oferece seleção funcional entre os motores.
+- Pesquisa/favoritos/visto: chamadas existentes escondem algumas exceções; é necessário
+  devolver estados de sucesso/erro à interface e evitar atualizações otimistas incorretas.
+- Perfis/utilizadores: não existe gestão completa de perfis.
+- Layout responsivo: não está demonstrada a adaptação final a mobile, tablet e TV.
+
+AUSENTE / PLACEHOLDER
+---------------------
+- TV/IPTV: a lista de canais apresentada é fixa e contém dados de demonstração. Não existe
+  leitor M3U/M3U8 ou Xtream funcional, gestão de fontes nem integração EPG.
+- Gravações: não implementadas.
+- Música: o ecrã de biblioteca usa álbuns/artistas fixos de demonstração; o leitor apresenta
+  uma faixa fixa e os controlos não executam reprodução real.
+- Audiolivros: ecrã com conteúdo fixo e controlos sem ligação a ficheiros/servidor.
+- Livros: ecrã de leitura de demonstração, sem biblioteca real nem motor de leitura.
+- Séries/episódios: dados fixos de demonstração, sem fluxo completo ligado ao servidor.
+- Cache de imagens: não implementada.
+- Páginas funcionais de configuração para IPTV, fontes/servidores, leitor, bibliotecas,
+  gravações, perfis, notificações e opções avançadas: ausentes.
+
+3. LIMITAÇÕES E TESTES
+
+[NAO EXECUTADO] Não foi compilado APK.
+[NAO EXECUTADO] Não foi iniciado Android Studio.
+[NAO EXECUTADO] Não foi possível testar contra o servidor Jellyfin/Emby real do utilizador,
+                 nem verificar o acesso pela rede local ou Tailscale.
+[NAO EXECUTADO] Não foi feita validação visual em dispositivo físico.
+[NAO EXECUTADO] Não foi testada a resolução efetiva de todas as dependências Gradle.
+
+A correção remove causas prováveis de falha — em particular HTTP local bloqueado, URLs
+inconsistentes e autenticação SDK opaca — e acrescenta diagnóstico. Não é possível garantir
+que resolve a ligação do servidor específico sem executar «Testar ligação» no dispositivo
+e observar o resultado.
+
+4. PRÓXIMAS IMPLEMENTAÇÕES NECESSÁRIAS PARA CONCLUIR A FASE 2
+
+1. Gestor completo de servidores Jellyfin/Emby com endereços local/externo e failover.
+2. Páginas reais de configuração para cada categoria de Definições.
+3. IPTV M3U/M3U8, Xtream e EPG com fontes persistentes.
+4. Bibliotecas reais de música, audiolivros, livros e séries.
+5. Cache de imagens e estados persistentes com tratamento de erros.
+6. Finalização dos layouts aprovados em mobile/tablet/TV e respetivos estados vazios,
+   carregamento, erro e foco.
+
+CONCLUSÃO
+---------
+Este ZIP fica tecnicamente mais preparado para diagnosticar e estabelecer ligação a
+Jellyfin/Emby e inclui ajustes de navegação e base Android. NÃO representa a Fase 2 concluída.
+A auditoria identificou explicitamente os elementos de demonstração e as funcionalidades
+que ainda faltam, para não serem confundidos com implementação real.
