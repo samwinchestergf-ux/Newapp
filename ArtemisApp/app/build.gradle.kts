@@ -42,7 +42,6 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jellyfin.sdk:jellyfin-core:1.6.0")
     implementation("org.jellyfin.sdk:jellyfin-api:1.6.0")
-    implementation("org.jellyfin.sdk:jellyfin-api-okhttp:1.6.0")
     implementation("org.jellyfin.sdk:jellyfin-model:1.6.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
